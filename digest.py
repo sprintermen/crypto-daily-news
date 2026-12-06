@@ -1,6 +1,7 @@
+import json
 import os
 import xml.etree.ElementTree as ET
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 import requests
 
@@ -14,16 +15,15 @@ TOP_COINS = [
     ("ripple", "XRP"),
 ]
 
-# Тикеры Yahoo Finance: индексы, драгметаллы, перспективные бумаги и бумаги повышенного риска
 MARKET_ASSETS = [
-    ("^GSPC", "S&P 500 (индекс США)"),
-    ("^IXIC", "NASDAQ Composite"),
-    ("GC=F", "Золото (Gold Futures)"),
-    ("SI=F", "Серебро (Silver Futures)"),
-    ("NVDA", "NVIDIA (перспективная / ИИ)"),
-    ("MSFT", "Microsoft (перспективная / облака)"),
-    ("TSLA", "Tesla (волатильная / зона риска)"),
-    ("BA", "Boeing (зона риска / долг и производство)"),
+    ("GC=F", "Золото (Gold)"),
+    ("SI=F", "Серебро (Silver)"),
+    ("^GSPC", "S&P 500"),
+    ("^IXIC", "NASDAQ"),
+    ("NVDA", "NVIDIA"),
+    ("MSFT", "Microsoft"),
+    ("TSLA", "Tesla"),
+    ("BA", "Boeing"),
 ]
 
 CRYPTO_RSS = [
@@ -37,7 +37,7 @@ STOCK_RSS = [
 ]
 
 
-def get_top5_prices() -> str:
+def get_crypto_data() -> tuple[str, dict]:
     ids = ",".join(coin_id for coin_id, _ in TOP_COINS)
     url = "https://api.coingecko.com/api/v3/simple/price"
     params = {
@@ -50,6 +50,8 @@ def get_top5_prices() -> str:
     data = resp.json()
 
     lines = []
+    chart_series = {}
+
     for coin_id, ticker in TOP_COINS:
         item = data.get(coin_id, {})
         price = item.get("usd")
@@ -59,12 +61,33 @@ def get_top5_prices() -> str:
             lines.append(f"- {ticker}: ${price:,.2f} (24ч: {chg_str})")
         else:
             lines.append(f"- {ticker}: нет данных")
-    return "\n".join(lines)
+
+        try:
+            hist_resp = requests.get(
+                f"https://api.coingecko.com/api/v3/coins/{coin_id}/market_chart",
+                params={"vs_currency": "usd", "days": "7"},
+                headers={"Accept": "application/json"},
+                timeout=20,
+            )
+            hist_resp.raise_for_status()
+            prices_raw = hist_resp.json().get("prices", [])
+            points = []
+            for ts_ms, val in prices_raw[::4]:
+                dt = datetime.fromtimestamp(ts_ms / 1000, tz=BERLIN_TZ).strftime("%d.%m %H:%M")
+                points.append({"label": dt, "value": round(float(val), 2)})
+            chart_series[ticker] = {
+                "title": f"{ticker} / USD (7 дней, CoinGecko)",
+                "points": points,
+            }
+        except Exception:
+            chart_series[ticker] = {"title": f"{ticker} / USD", "points": []}
+
+    return "\n".join(lines), chart_series
 
 
-def get_yahoo_quote(symbol: str) -> str:
+def get_yahoo_asset(symbol: str, label: str) -> tuple[str, dict]:
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
-    params = {"interval": "1d", "range": "5d"}
+    params = {"interval": "1h", "range": "5d"}
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
     resp = requests.get(url, params=params, headers=headers, timeout=15)
     resp.raise_for_status()
@@ -72,30 +95,45 @@ def get_yahoo_quote(symbol: str) -> str:
 
     result = data.get("chart", {}).get("result", [])
     if not result:
-        return "нет данных"
+        return f"- {label} [{symbol}]: нет данных", {"title": f"{label} ({symbol})", "points": []}
 
-    meta = result[0].get("meta", {})
+    entry = result[0]
+    meta = entry.get("meta", {})
     price = meta.get("regularMarketPrice")
     prev_close = meta.get("chartPreviousClose") or meta.get("previousClose")
 
-    if price is None:
-        return "нет данных"
+    if price is not None:
+        if prev_close and prev_close != 0:
+            pct = ((price - prev_close) / prev_close) * 100
+            line = f"- {label} [{symbol}]: ${price:,.2f} ({pct:+.2f}%)"
+        else:
+            line = f"- {label} [{symbol}]: ${price:,.2f}"
+    else:
+        line = f"- {label} [{symbol}]: нет данных"
 
-    if prev_close and prev_close != 0:
-        pct = ((price - prev_close) / prev_close) * 100
-        return f"${price:,.2f} ({pct:+.2f}%)"
-    return f"${price:,.2f}"
+    timestamps = entry.get("timestamp") or []
+    closes = (entry.get("indicators", {}).get("quote") or [{}])[0].get("close") or []
+    points = []
+    for ts, close_val in zip(timestamps, closes):
+        if ts is not None and close_val is not None:
+            dt_str = datetime.fromtimestamp(ts, tz=BERLIN_TZ).strftime("%d.%m %H:%M")
+            points.append({"label": dt_str, "value": round(float(close_val), 2)})
+
+    return line, {"title": f"{label} [{symbol}] (5 дней, Yahoo Finance)", "points": points}
 
 
-def get_markets_and_metals() -> str:
+def get_markets_and_metals() -> tuple[str, dict]:
     lines = []
+    market_charts = {}
     for symbol, label in MARKET_ASSETS:
         try:
-            quote = get_yahoo_quote(symbol)
-            lines.append(f"- {label} [{symbol}]: {quote}")
+            line, series = get_yahoo_asset(symbol, label)
+            lines.append(line)
+            market_charts[symbol] = series
         except Exception:
             lines.append(f"- {label} [{symbol}]: временно недоступно")
-    return "\n".join(lines)
+            market_charts[symbol] = {"title": f"{label} [{symbol}]", "points": []}
+    return "\n".join(lines), market_charts
 
 
 def fetch_rss_list(feeds: list, limit_per_feed: int = 4) -> str:
@@ -138,8 +176,8 @@ def ask_gemini(
     )
 
     prompt = f"""
-Ты профессиональный мультирыночный финансовый аналитик. Составь ОДНО цельное, структурированное и понятное для обычного читателя сообщение на русском языке для Telegram.
-Не используй символы Markdown (*, _, `), пиши чистым текстом с эмодзи и короткими абзацами, чтобы Telegram не ломал форматирование.
+Ты профессиональный мультирыночный финансовый аналитик. Составь ОДНО цельное, структурированное и понятное сообщение на русском языке.
+Не используй символы Markdown (*, _, `), пиши чистым текстом с эмодзи и короткими абзацами.
 Не давай индивидуальных инвестиционных рекомендаций и гарантий доходности — давай объективный аналитический разбор.
 
 Время среза: {snapshot_note}
@@ -157,24 +195,11 @@ def ask_gemini(
 {stock_news}
 
 Сформируй отчёт строго из 5 компактных блоков в одном сообщении:
-
-БЛОК 1. КРИПТОРЫНОК (ТОП-5 на {berlin_now_str}):
-Выведи цены и изменение за 24ч по 5 монетам.
-
-БЛОК 2. ФОНДОВЫЙ РЫНОК, ЗОЛОТО И СЕРЕБРО:
-Выведи значения S&P 500, NASDAQ, цены на золото и серебро, а также кратко опиши общую ситуацию на фондовом рынке и главные фондовые новости.
-
-БЛОК 3. ПЕРСПЕКТИВНЫЕ БУМАГИ И БУМАГИ В ЗОНЕ РИСКА:
-Разбери котировки и кратко поясни:
-- Почему выделенные перспективные бумаги (например, лидеры ИИ/облачного сектора) сейчас интересны рынку и какие у них драйверы;
-- Какие риски сейчас давят на бумаги в зоне риска (волатильность, долговая нагрузка, регуляторы или слабый спрос).
-Можешь также упомянуть 1–2 актуальные бумаги из сегодняшних новостей, если в ленте есть важные отчёты или события.
-
-БЛОК 4. ГЛАВНЫЕ НОВОСТИ КРИПТОИНДУСТРИИ (вчера и сегодня):
-Сжато перескажи 3–4 ключевых события без воды.
-
-БЛОК 5. ВЫВОДЫ АНАЛИТИКА ПО НАПРАВЛЕНИЯМ:
-По каждому ключевому событию и рынку (крипта, золото/серебро, акции) напиши короткий вывод: суть, характер фактора (позитив/негатив/нейтрально) и за чем следить дальше.
+БЛОК 1. КРИПТОРЫНОК (ТОП-5 на {berlin_now_str})
+БЛОК 2. ФОНДОВЫЙ РЫНОК, ЗОЛОТО И СЕРЕБРО
+БЛОК 3. ПЕРСПЕКТИВНЫЕ БУМАГИ И БУМАГИ В ЗОНЕ РИСКА
+БЛОК 4. ГЛАВНЫЕ НОВОСТИ КРИПТОИНДУСТРИИ (вчера и сегодня)
+БЛОК 5. ВЫВОДЫ АНАЛИТИКА ПО НАПРАВЛЕНИЯМ
 """.strip()
 
     models = ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
@@ -222,13 +247,36 @@ def send_telegram_message(text: str) -> None:
         resp.raise_for_status()
 
 
+def save_site_data(
+    berlin_now_str: str,
+    report_text: str,
+    crypto_prices_text: str,
+    market_prices_text: str,
+    crypto_charts: dict,
+    market_charts: dict,
+) -> None:
+    payload = {
+        "updated_at": berlin_now_str,
+        "updated_utc": datetime.now(timezone.utc).isoformat(),
+        "report": report_text,
+        "crypto_summary": crypto_prices_text,
+        "market_summary": market_prices_text,
+        "charts": {
+            "crypto": crypto_charts,
+            "markets": market_charts,
+        },
+    }
+    with open("data.json", "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+
+
 def main() -> None:
     now_berlin = datetime.now(BERLIN_TZ)
     berlin_now_str = now_berlin.strftime("%d.%m.%Y %H:%M (%Z)")
     is_morning_7 = (now_berlin.hour == 7 and now_berlin.minute < 20)
 
-    crypto_prices = get_top5_prices()
-    market_prices = get_markets_and_metals()
+    crypto_prices, crypto_charts = get_crypto_data()
+    market_prices, market_charts = get_markets_and_metals()
     crypto_news = fetch_rss_list(CRYPTO_RSS, limit_per_feed=4)
     stock_news = fetch_rss_list(STOCK_RSS, limit_per_feed=4)
 
@@ -240,8 +288,17 @@ def main() -> None:
         berlin_now_str=berlin_now_str,
         is_morning_7=is_morning_7,
     )
+
     send_telegram_message(report_text)
-    print("Мультирыночный дайджест успешно отправлен в Telegram.")
+    save_site_data(
+        berlin_now_str=berlin_now_str,
+        report_text=report_text,
+        crypto_prices_text=crypto_prices,
+        market_prices_text=market_prices,
+        crypto_charts=crypto_charts,
+        market_charts=market_charts,
+    )
+    print("Отчёт отправлен в Telegram и data.json обновлён.")
 
 
 if __name__ == "__main__":
