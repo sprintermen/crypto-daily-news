@@ -3,16 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Crypto & Market Digest — Аналитика и графики</title>
+  <title>Crypto, Metals & Stocks Digest</title>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
     :root {
       --bg: #0b0f17;
       --card: #131a26;
+      --btn: #1c2638;
       --text: #eef2f7;
       --muted: #94a3b8;
       --accent: #38bdf8;
-      --border: #222d40;
+      --border: #233044;
     }
     * { box-sizing: border-box; }
     body {
@@ -23,9 +24,9 @@
       line-height: 1.55;
     }
     .container {
-      max-width: 980px;
+      max-width: 1020px;
       margin: 0 auto;
-      padding: 28px 18px 60px;
+      padding: 26px 18px 64px;
     }
     header {
       display: flex;
@@ -33,12 +34,12 @@
       justify-content: space-between;
       align-items: center;
       gap: 16px;
-      padding-bottom: 20px;
+      padding-bottom: 18px;
       border-bottom: 1px solid var(--border);
     }
-    h1 { margin: 0; font-size: 1.65rem; }
-    .subtitle { color: var(--muted); font-size: 0.95rem; margin-top: 4px; }
-    .btn {
+    h1 { margin: 0; font-size: 1.6rem; }
+    .subtitle { color: var(--muted); font-size: 0.94rem; margin-top: 4px; }
+    .btn-tg {
       display: inline-block;
       background: var(--accent);
       color: #061018;
@@ -52,96 +53,120 @@
       border: 1px solid var(--border);
       border-radius: 14px;
       padding: 20px;
-      margin-top: 22px;
+      margin-top: 20px;
     }
-    .controls {
+    .group-title {
+      font-size: 0.82rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin: 12px 0 8px;
+    }
+    .switcher {
       display: flex;
-      gap: 8px;
-      margin-bottom: 14px;
       flex-wrap: wrap;
+      gap: 8px;
     }
-    .controls button {
-      background: #1b2536;
+    .switcher button {
+      background: var(--btn);
       color: var(--text);
       border: 1px solid var(--border);
-      padding: 6px 12px;
-      border-radius: 8px;
+      padding: 7px 13px;
+      border-radius: 9px;
       cursor: pointer;
+      font-size: 0.9rem;
     }
-    .controls button.active {
+    .switcher button.active {
       background: var(--accent);
       color: #061018;
       border-color: var(--accent);
       font-weight: 700;
     }
-    pre.digest-box {
+    .chart-meta {
+      color: var(--muted);
+      font-size: 0.9rem;
+      margin: 14px 0 10px;
+    }
+    pre.report-text {
       white-space: pre-wrap;
       word-wrap: break-word;
       margin: 0;
       font-family: inherit;
       font-size: 0.98rem;
     }
-    .meta { color: var(--muted); font-size: 0.85rem; margin-bottom: 12px; }
+    .updated-at {
+      color: var(--muted);
+      font-size: 0.86rem;
+      margin-bottom: 12px;
+    }
   </style>
 </head>
 <body>
   <div class="container">
     <header>
       <div>
-        <h1>Crypto &amp; Market Pulse</h1>
-        <div class="subtitle">Сводки рынков, графики и новости — синхронизировано с Telegram</div>
+        <h1>Рыночный дайджест: Крипта, Металлы, Акции</h1>
+        <div class="subtitle">Автообновление вместе с публикациями в Telegram</div>
       </div>
-      <a class="btn" href="https://t.me/+Hbk1UF1nTbg2MmRi" target="_blank" rel="noopener">Открыть в Telegram</a>
+      <a class="btn-tg" href="https://t.me/+Hbk1UF1nTbg2MmRi" target="_blank" rel="noopener">Перейти в Telegram-канал</a>
     </header>
 
     <section class="card">
-      <div class="meta">График Bitcoin (USD, открытые данные CoinGecko)</div>
-      <div class="controls">
-        <button data-days="1" onclick="loadBtcChart(1, this)">24 часа</button>
-        <button data-days="7" class="active" onclick="loadBtcChart(7, this)">7 дней</button>
-        <button data-days="30" onclick="loadBtcChart(30, this)">30 дней</button>
-      </div>
-      <canvas id="btcChart" height="110"></canvas>
+      <div class="group-title">Криптовалюты</div>
+      <div class="switcher" id="crypto-buttons"></div>
+
+      <div class="group-title">Золото, серебро, индексы и акции</div>
+      <div class="switcher" id="market-buttons"></div>
+
+      <div class="chart-meta" id="chart-title">Загрузка графика...</div>
+      <canvas id="assetChart" height="115"></canvas>
     </section>
 
     <section class="card">
-      <div class="meta" id="digest-meta">Загрузка последнего выпуска...</div>
-      <pre class="digest-box" id="digest-content">Ожидаем данные из data.json...</pre>
+      <div class="updated-at" id="updated-at">Обновление данных...</div>
+      <pre class="report-text" id="report-box">Загрузка последнего выпуска...</pre>
     </section>
   </div>
 
   <script>
-    let chartInstance = null;
+    let chartObj = null;
+    let sitePayload = null;
 
-    async function loadBtcChart(days, btnEl) {
-      if (btnEl) {
-        document.querySelectorAll(".controls button").forEach(b => b.classList.remove("active"));
-        btnEl.classList.add("active");
-      }
-      const res = await fetch(`https://api.coingecko.com/api/v3/coins/bitcoin/market_chart?vs_currency=usd&days=${days}`);
-      const data = await res.json();
-      const labels = data.prices.map(p => {
-        const d = new Date(p[0]);
-        return days === 1
-          ? d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })
-          : d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" });
+    function renderChart(group, key) {
+      if (!sitePayload || !sitePayload.charts) return;
+
+      document.querySelectorAll(".switcher button").forEach(btn => {
+        btn.classList.toggle(
+          "active",
+          btn.dataset.group === group && btn.dataset.key === key
+        );
       });
-      const values = data.prices.map(p => Number(p[1].toFixed(2)));
 
-      const ctx = document.getElementById("btcChart").getContext("2d");
-      if (chartInstance) chartInstance.destroy();
-      chartInstance = new Chart(ctx, {
+      const series = (sitePayload.charts[group] && sitePayload.charts[group][key]) || {
+        title: key,
+        points: []
+      };
+
+      document.getElementById("chart-title").textContent = series.title || key;
+
+      const labels = (series.points || []).map(p => p.label);
+      const values = (series.points || []).map(p => p.value);
+
+      const ctx = document.getElementById("assetChart").getContext("2d");
+      if (chartObj) chartObj.destroy();
+
+      chartObj = new Chart(ctx, {
         type: "line",
         data: {
           labels,
           datasets: [{
-            label: "BTC / USD",
+            label: key,
             data: values,
             borderColor: "#38bdf8",
             backgroundColor: "rgba(56, 189, 248, 0.12)",
             fill: true,
             tension: 0.25,
-            pointRadius: 0
+            pointRadius: 1.5
           }]
         },
         options: {
@@ -155,24 +180,51 @@
       });
     }
 
-    async function loadDigestJson() {
+    function buildButtons(containerId, group, dictObj) {
+      const box = document.getElementById(containerId);
+      box.innerHTML = "";
+      Object.entries(dictObj || {}).forEach(([key, item]) => {
+        const btn = document.createElement("button");
+        btn.textContent = item.title ? item.title.split("(")[0].trim() : key;
+        btn.dataset.group = group;
+        btn.dataset.key = key;
+        btn.onclick = () => renderChart(group, key);
+        box.appendChild(btn);
+      });
+    }
+
+    async function initPage() {
       try {
         const res = await fetch("./data.json?t=" + Date.now());
-        if (!res.ok) throw new Error("data.json пока не создан");
-        const payload = await res.json();
-        document.getElementById("digest-meta").textContent =
-          "Последнее обновление (Берлин): " + (payload.updated_at || "—");
-        document.getElementById("digest-content").textContent =
-          payload.report || "Текст отчёта пуст";
-      } catch (e) {
-        document.getElementById("digest-meta").textContent = "Синхронизация с отчётом";
-        document.getElementById("digest-content").textContent =
-          "График работает. Когда добавите сохранение data.json в digest.py, здесь автоматически появится полный текст выпуска из Telegram.";
+        if (!res.ok) throw new Error("Файл data.json ещё не создан");
+        sitePayload = await res.json();
+
+        document.getElementById("updated-at").textContent =
+          "Последнее обновление (Берлин): " + (sitePayload.updated_at || "—");
+        document.getElementById("report-box").textContent =
+          sitePayload.report || "Отчёт пока пуст.";
+
+        const cryptoDict = (sitePayload.charts && sitePayload.charts.crypto) || {};
+        const marketDict = (sitePayload.charts && sitePayload.charts.markets) || {};
+
+        buildButtons("crypto-buttons", "crypto", cryptoDict);
+        buildButtons("market-buttons", "markets", marketDict);
+
+        const firstCrypto = Object.keys(cryptoDict)[0];
+        const firstMarket = Object.keys(marketDict)[0];
+        if (firstCrypto) {
+          renderChart("crypto", firstCrypto);
+        } else if (firstMarket) {
+          renderChart("markets", firstMarket);
+        }
+      } catch (err) {
+        document.getElementById("updated-at").textContent = "Ожидание первого обновления";
+        document.getElementById("report-box").textContent =
+          "Запустите workflow в GitHub Actions — скрипт сформирует data.json, после чего на сайте появятся графики по монетам, золоту, серебру и акциям.";
       }
     }
 
-    loadBtcChart(7);
-    loadDigestJson();
+    initPage();
   </script>
 </body>
 </html>
