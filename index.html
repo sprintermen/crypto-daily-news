@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Crypto & Market Digest — Аналитика и графики</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --card: #131a26;
+      --text: #eef2f7;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --border: #222d40;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+    }
+    .container {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 28px 18px 60px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+    }
+    h1 { margin: 0; font-size: 1.65rem; }
+    .subtitle { color: var(--muted); font-size: 0.95rem; margin-top: 4px; }
+    .btn {
+      display: inline-block;
+      background: var(--accent);
+      color: #061018;
+      font-weight: 700;
+      text-decoration: none;
+      padding: 10px 18px;
+      border-radius: 10px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      margin-top: 22px;
+    }
+    .controls {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    .controls button {
+      background: #1b2536;
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    .controls button.active {
+      background: var(--accent);
+      color: #061018;
+      border-color: var(--accent);
+      font-weight: 700;
+    }
+    pre.digest-box {
+      white-space: pre-wrap;
+      word-wrap: break-word;
+      margin: 0;
+      font-family: inherit;
+      font-size: 0.98rem;
+    }
+    .meta { color: var(--muted); font-size: 0.85rem; margin-bottom: 12px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Crypto &amp; Market Pulse</h1>
+        <div class="subtitle">Сводки рынков, графики и новости — синхронизировано с Telegram</div>
+      </div>
+      <a class="btn" href="https://t.me/+Hbk1UF1nTbg2MmRi" target="_blank" rel="noopener">Открыть в Telegram</a>
+    </header>
+
+    <section class="card">
+      <div class="meta">График Bitcoin (USD, открытые данные CoinGecko)</div>
+      <div class="controls">
+        <button data-days="1" onclick="loadBtcChart(1, this)">24 часа</button>
+        <button data-days="7" class="active" onclick="loadBtcChart(7, this)">7 дней</button>
+        <button data-days="30" onclick="loadBtcChart(30, this)">30 дней</button>
+      </div>
+      <canvas id="btcChart" height="110"></canvas>
+    </section>
+
+    <section class="card">
+      <div class="meta" id="digest-meta">Загрузка последнего выпуска...</div>
+      <pre class="digest-box" id="digest-content">Ожидаем данные из data.json...</pre>
+    </section>
+  </div>
+
+  <script>
+    let chartInstance = null;
+
+    async function loadBtcChart(days, btnEl) {
+      if (btnEl) {
+        document.querySelectorAll(".controls button").forEach(b => b.classList.remove("active"));
+        btnEl.classList.add("active");
+      }
+      const res = await fetch(`https://api.coingecko.com/api/v3/coins/bitcoin/market_chart?vs_currency=usd&days=${days}`);
+      const data = await res.json();
+      const labels = data.prices.map(p => {
+        const d = new Date(p[0]);
+        return days === 1
+          ? d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })
+          : d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" });
+      });
+      const values = data.prices.map(p => Number(p[1].toFixed(2)));
+
+      const ctx = document.getElementById("btcChart").getContext("2d");
+      if (chartInstance) chartInstance.destroy();
+      chartInstance = new Chart(ctx, {
+        type: "line",
+        data: {
+          labels,
+          datasets: [{
+            label: "BTC / USD",
+            data: values,
+            borderColor: "#38bdf8",
+            backgroundColor: "rgba(56, 189, 248, 0.12)",
+            fill: true,
+            tension: 0.25,
+            pointRadius: 0
+          }]
+        },
+        options: {
+          responsive: true,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { ticks: { color: "#94a3b8", maxTicksLimit: 8 }, grid: { color: "#1e293b" } },
+            y: { ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" } }
+          }
+        }
+      });
+    }
+
+    async function loadDigestJson() {
+      try {
+        const res = await fetch("./data.json?t=" + Date.now());
+        if (!res.ok) throw new Error("data.json пока не создан");
+        const payload = await res.json();
+        document.getElementById("digest-meta").textContent =
+          "Последнее обновление (Берлин): " + (payload.updated_at || "—");
+        document.getElementById("digest-content").textContent =
+          payload.report || "Текст отчёта пуст";
+      } catch (e) {
+        document.getElementById("digest-meta").textContent = "Синхронизация с отчётом";
+        document.getElementById("digest-content").textContent =
+          "График работает. Когда добавите сохранение data.json в digest.py, здесь автоматически появится полный текст выпуска из Telegram.";
+      }
+    }
+
+    loadBtcChart(7);
+    loadDigestJson();
+  </script>
+</body>
+</html>
