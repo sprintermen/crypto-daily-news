@@ -114,7 +114,7 @@ def ask_gemini(prices_text: str, news_text: str, berlin_now_str: str, is_morning
 По каждой ключевой новости или направлению напиши короткий вывод аналитика: в чём смысл, какой фактор (позитивный, негативный, нейтральный) и на что смотреть дальше. Без финансовых гарантий и призывов к действию.
 """.strip()
 
-    models = ["gemini-2.5-flash", "gemini-2.0-flash-lite"]
+    models = ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
     }
