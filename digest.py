@@ -53,7 +53,7 @@ def _downsample(points: list, max_points: int = 80) -> list:
     return sampled
 
 
-def _fetch_coingecko_range(coin_id: str, days_param: str, include_time: bool) -> list:
+def _fetch_coingecko_range(coin_id: str, days_param: str, include_time: bool, max_pts: int = 80) -> list:
     resp = requests.get(
         f"https://api.coingecko.com/api/v3/coins/{coin_id}/market_chart",
         params={"vs_currency": "usd", "days": days_param},
@@ -66,10 +66,10 @@ def _fetch_coingecko_range(coin_id: str, days_param: str, include_time: bool) ->
         {"label": _format_ts(ts_ms / 1000, include_time=include_time), "value": round(float(val), 2)}
         for ts_ms, val in prices_raw
     ]
-    return _downsample(points, max_points=80)
+    return _downsample(points, max_points=max_pts)
 
 
-def _fetch_yahoo_range(symbol: str, range_param: str, interval_param: str, include_time: bool) -> list:
+def _fetch_yahoo_range(symbol: str, range_param: str, interval_param: str, include_time: bool, max_pts: int = 80) -> list:
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
     params = {"interval": interval_param, "range": range_param}
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
@@ -91,7 +91,7 @@ def _fetch_yahoo_range(symbol: str, range_param: str, interval_param: str, inclu
                 "label": _format_ts(ts, include_time=include_time),
                 "value": round(float(close_val), 2),
             })
-    return _downsample(points, max_points=80)
+    return _downsample(points, max_points=max_pts)
 
 
 def get_crypto_data() -> tuple[str, dict]:
@@ -119,17 +119,23 @@ def get_crypto_data() -> tuple[str, dict]:
         else:
             lines.append(f"- {ticker}: нет данных")
 
-        timeframes = {"1h": [], "1d": [], "1y": [], "5y": []}
+        timeframes = {"1h": [], "1d": [], "7d": [], "1m": [], "1y": [], "5y": []}
         try:
-            pts_1d = _fetch_coingecko_range(coin_id, "1", include_time=True)
+            pts_1d = _fetch_coingecko_range(coin_id, "1", include_time=True, max_pts=80)
             timeframes["1d"] = pts_1d
             timeframes["1h"] = pts_1d[-15:] if len(pts_1d) > 15 else pts_1d
             time.sleep(0.4)
 
-            timeframes["1y"] = _fetch_coingecko_range(coin_id, "365", include_time=False)
+            timeframes["7d"] = _fetch_coingecko_range(coin_id, "7", include_time=True, max_pts=80)
             time.sleep(0.4)
 
-            timeframes["5y"] = _fetch_coingecko_range(coin_id, "1825", include_time=False)
+            # Забираем 365 дней без сильного сжатия, чтобы точно вырезать 30 дней и 1 год
+            pts_365_full = _fetch_coingecko_range(coin_id, "365", include_time=False, max_pts=365)
+            timeframes["1m"] = pts_365_full[-30:] if len(pts_365_full) > 30 else pts_365_full
+            timeframes["1y"] = _downsample(pts_365_full, max_points=80)
+            time.sleep(0.4)
+
+            timeframes["5y"] = _fetch_coingecko_range(coin_id, "1825", include_time=False, max_pts=80)
             time.sleep(0.4)
         except Exception:
             pass
@@ -156,7 +162,7 @@ def get_yahoo_asset(symbol: str, label: str) -> tuple[str, dict]:
         return f"- {label} [{symbol}]: нет данных", {
             "title": f"{label} [{symbol}]",
             "source": "Yahoo Finance",
-            "timeframes": {"1h": [], "1d": [], "1y": [], "5y": []},
+            "timeframes": {"1h": [], "1d": [], "7d": [], "1m": [], "1y": [], "5y": []},
         }
 
     meta = result[0].get("meta", {})
@@ -172,13 +178,19 @@ def get_yahoo_asset(symbol: str, label: str) -> tuple[str, dict]:
     else:
         line = f"- {label} [{symbol}]: нет данных"
 
-    timeframes = {"1h": [], "1d": [], "1y": [], "5y": []}
+    timeframes = {"1h": [], "1d": [], "7d": [], "1m": [], "1y": [], "5y": []}
     try:
-        pts_1d = _fetch_yahoo_range(symbol, "1d", "5m", include_time=True)
+        pts_1d = _fetch_yahoo_range(symbol, "1d", "5m", include_time=True, max_pts=80)
         timeframes["1d"] = pts_1d
         timeframes["1h"] = pts_1d[-12:] if len(pts_1d) > 12 else pts_1d
-        timeframes["1y"] = _fetch_yahoo_range(symbol, "1y", "1d", include_time=False)
-        timeframes["5y"] = _fetch_yahoo_range(symbol, "5y", "1wk", include_time=False)
+
+        timeframes["7d"] = _fetch_yahoo_range(symbol, "7d", "1h", include_time=True, max_pts=80)
+
+        pts_1y_full = _fetch_yahoo_range(symbol, "1y", "1d", include_time=False, max_pts=260)
+        timeframes["1m"] = pts_1y_full[-22:] if len(pts_1y_full) > 22 else pts_1y_full
+        timeframes["1y"] = _downsample(pts_1y_full, max_points=80)
+
+        timeframes["5y"] = _fetch_yahoo_range(symbol, "5y", "1wk", include_time=False, max_pts=80)
     except Exception:
         pass
 
@@ -202,7 +214,7 @@ def get_markets_and_metals() -> tuple[str, dict]:
             market_charts[symbol] = {
                 "title": f"{label} [{symbol}]",
                 "source": "Yahoo Finance",
-                "timeframes": {"1h": [], "1d": [], "1y": [], "5y": []},
+                "timeframes": {"1h": [], "1d": [], "7d": [], "1m": [], "1y": [], "5y": []},
             }
     return "\n".join(lines), market_charts
 
