@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Market Terminal — Крипта, Металлы, Акции</title>
+  <link rel="icon" type="image/jpeg" href="./avatar.jpg" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
     :root {
@@ -43,16 +44,16 @@
     .brand {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 12px;
       font-weight: 700;
       font-size: 1.15rem;
     }
-    .dot {
-      width: 10px;
-      height: 10px;
+    .brand-logo {
+      width: 40px;
+      height: 40px;
       border-radius: 50%;
-      background: var(--green);
-      box-shadow: 0 0 10px var(--green);
+      object-fit: cover;
+      border: 1px solid var(--border);
     }
     .tg-btn {
       background: var(--gold);
@@ -160,7 +161,7 @@
   <div class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <span class="dot"></span>
+        <img src="./avatar.jpg" alt="PULSE TERMINAL" class="brand-logo" />
         <span>PULSE TERMINAL · CRYPTO &amp; MARKETS</span>
       </div>
       <a class="tg-btn" href="https://t.me/+Hbk1UF1nTbg2MmRi" target="_blank" rel="noopener">Telegram-канал</a>
