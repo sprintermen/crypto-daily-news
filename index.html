@@ -3,228 +3,345 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Crypto, Metals & Stocks Digest</title>
+  <title>Market Terminal — Крипта, Металлы, Акции</title>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
     :root {
-      --bg: #0b0f17;
-      --card: #131a26;
-      --btn: #1c2638;
-      --text: #eef2f7;
-      --muted: #94a3b8;
-      --accent: #38bdf8;
-      --border: #233044;
+      --bg: #0b0e11;
+      --panel: #141921;
+      --panel-2: #1c222d;
+      --text: #eaecef;
+      --muted: #848e9c;
+      --green: #0ecb81;
+      --red: #f6465d;
+      --gold: #f0b90b;
+      --blue: #38bdf8;
+      --border: #262d3a;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
       line-height: 1.55;
     }
-    .container {
-      max-width: 1020px;
-      margin: 0 auto;
-      padding: 26px 18px 64px;
+    .topbar {
+      border-bottom: 1px solid var(--border);
+      background: #10141b;
+      padding: 14px 20px;
     }
-    header {
+    .topbar-inner {
+      max-width: 1120px;
+      margin: 0 auto;
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
-      gap: 16px;
-      padding-bottom: 18px;
-      border-bottom: 1px solid var(--border);
+      gap: 14px;
     }
-    h1 { margin: 0; font-size: 1.6rem; }
-    .subtitle { color: var(--muted); font-size: 0.94rem; margin-top: 4px; }
-    .btn-tg {
-      display: inline-block;
-      background: var(--accent);
-      color: #061018;
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
       font-weight: 700;
+      font-size: 1.15rem;
+    }
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 10px var(--green);
+    }
+    .tg-btn {
+      background: var(--gold);
+      color: #0b0e11;
       text-decoration: none;
-      padding: 10px 18px;
-      border-radius: 10px;
+      font-weight: 700;
+      padding: 9px 16px;
+      border-radius: 8px;
+      font-size: 0.92rem;
+    }
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 22px 18px 60px;
     }
     .card {
-      background: var(--card);
+      background: var(--panel);
       border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 20px;
-      margin-top: 20px;
+      border-radius: 12px;
+      padding: 18px 20px;
+      margin-bottom: 18px;
     }
-    .group-title {
-      font-size: 0.82rem;
+    .section-label {
+      font-size: 0.78rem;
       text-transform: uppercase;
-      letter-spacing: 0.06em;
+      letter-spacing: 0.07em;
       color: var(--muted);
-      margin: 12px 0 8px;
+      margin-bottom: 8px;
     }
-    .switcher {
+    .tabs {
       display: flex;
       flex-wrap: wrap;
       gap: 8px;
+      margin-bottom: 14px;
     }
-    .switcher button {
-      background: var(--btn);
+    .tab-btn {
+      background: var(--panel-2);
       color: var(--text);
       border: 1px solid var(--border);
       padding: 7px 13px;
-      border-radius: 9px;
+      border-radius: 8px;
       cursor: pointer;
-      font-size: 0.9rem;
+      font-size: 0.88rem;
+      transition: 0.15s ease;
     }
-    .switcher button.active {
-      background: var(--accent);
-      color: #061018;
-      border-color: var(--accent);
-      font-weight: 700;
+    .tab-btn:hover { border-color: var(--blue); }
+    .tab-btn.active {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: var(--blue);
+      color: #ffffff;
+      font-weight: 600;
     }
-    .chart-meta {
+    .tf-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin: 12px 0 6px;
+    }
+    .tf-btn {
+      background: #10151d;
       color: var(--muted);
-      font-size: 0.9rem;
-      margin: 14px 0 10px;
+      border: 1px solid var(--border);
+      padding: 5px 12px;
+      border-radius: 7px;
+      cursor: pointer;
+      font-size: 0.85rem;
+      font-weight: 600;
     }
-    pre.report-text {
+    .tf-btn.active {
+      background: var(--gold);
+      color: #0b0e11;
+      border-color: var(--gold);
+    }
+    .chart-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 10px;
+      margin: 10px 0 12px;
+    }
+    .chart-title { font-size: 1.05rem; font-weight: 700; }
+    .delta-badge {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 6px;
+      font-size: 0.9rem;
+    }
+    .up { color: var(--green); background: rgba(14, 203, 129, 0.12); }
+    .down { color: var(--red); background: rgba(246, 70, 93, 0.12); }
+    pre.digest-text {
       white-space: pre-wrap;
       word-wrap: break-word;
       margin: 0;
       font-family: inherit;
-      font-size: 0.98rem;
+      font-size: 0.96rem;
+      color: #dce2ea;
     }
-    .updated-at {
-      color: var(--muted);
-      font-size: 0.86rem;
-      margin-bottom: 12px;
-    }
+    .meta { color: var(--muted); font-size: 0.85rem; margin-bottom: 10px; }
   </style>
 </head>
 <body>
-  <div class="container">
-    <header>
-      <div>
-        <h1>Рыночный дайджест: Крипта, Металлы, Акции</h1>
-        <div class="subtitle">Автообновление вместе с публикациями в Telegram</div>
+  <div class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="dot"></span>
+        <span>PULSE TERMINAL · CRYPTO &amp; MARKETS</span>
       </div>
-      <a class="btn-tg" href="https://t.me/+Hbk1UF1nTbg2MmRi" target="_blank" rel="noopener">Перейти в Telegram-канал</a>
-    </header>
+      <a class="tg-btn" href="https://t.me/+Hbk1UF1nTbg2MmRi" target="_blank" rel="noopener">Telegram-канал</a>
+    </div>
+  </div>
 
+  <div class="container">
     <section class="card">
-      <div class="group-title">Криптовалюты</div>
-      <div class="switcher" id="crypto-buttons"></div>
+      <div class="section-label">Криптовалюты</div>
+      <div class="tabs" id="crypto-tabs"></div>
 
-      <div class="group-title">Золото, серебро, индексы и акции</div>
-      <div class="switcher" id="market-buttons"></div>
+      <div class="section-label">Золото, серебро, индексы и акции</div>
+      <div class="tabs" id="market-tabs"></div>
 
-      <div class="chart-meta" id="chart-title">Загрузка графика...</div>
-      <canvas id="assetChart" height="115"></canvas>
+      <div class="tf-bar" id="tf-bar">
+        <span class="section-label" style="margin:0 4px 0 0;">Период:</span>
+        <button class="tf-btn" data-tf="1h" onclick="setTimeframe('1h')">1 час</button>
+        <button class="tf-btn active" data-tf="1d" onclick="setTimeframe('1d')">Сутки</button>
+        <button class="tf-btn" data-tf="1y" onclick="setTimeframe('1y')">Год</button>
+        <button class="tf-btn" data-tf="5y" onclick="setTimeframe('5y')">5 лет</button>
+      </div>
+
+      <div class="chart-header">
+        <div class="chart-title" id="chart-title">Загрузка...</div>
+        <div class="delta-badge" id="chart-delta"></div>
+      </div>
+      <canvas id="marketChart" height="110"></canvas>
     </section>
 
     <section class="card">
-      <div class="updated-at" id="updated-at">Обновление данных...</div>
-      <pre class="report-text" id="report-box">Загрузка последнего выпуска...</pre>
+      <div class="meta" id="updated-at">Синхронизация с последним выпуском...</div>
+      <pre class="digest-text" id="report-content">Загрузка отчёта...</pre>
     </section>
   </div>
 
   <script>
-    let chartObj = null;
-    let sitePayload = null;
+    let chartInstance = null;
+    let payloadData = null;
+    let currentGroup = "crypto";
+    let currentKey = "BTC";
+    let currentTf = "1d";
 
-    function renderChart(group, key) {
-      if (!sitePayload || !sitePayload.charts) return;
+    const TF_LABELS = {
+      "1h": "1 час",
+      "1d": "Сутки (24ч)",
+      "1y": "1 год",
+      "5y": "5 лет"
+    };
 
-      document.querySelectorAll(".switcher button").forEach(btn => {
-        btn.classList.toggle(
-          "active",
-          btn.dataset.group === group && btn.dataset.key === key
-        );
+    function setTimeframe(tf) {
+      currentTf = tf;
+      document.querySelectorAll(".tf-btn").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.tf === tf);
+      });
+      drawChart(currentGroup, currentKey, currentTf);
+    }
+
+    function drawChart(group, key, tf = currentTf) {
+      if (!payloadData || !payloadData.charts) return;
+      currentGroup = group;
+      currentKey = key;
+      currentTf = tf;
+
+      document.querySelectorAll(".tab-btn").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.group === group && btn.dataset.key === key);
       });
 
-      const series = (sitePayload.charts[group] && sitePayload.charts[group][key]) || {
+      const assetObj = (payloadData.charts[group] && payloadData.charts[group][key]) || {
         title: key,
-        points: []
+        source: "",
+        timeframes: {}
       };
 
-      document.getElementById("chart-title").textContent = series.title || key;
+      const points = (assetObj.timeframes && assetObj.timeframes[tf]) || [];
+      const labels = points.map(p => p.label);
+      const values = points.map(p => p.value);
 
-      const labels = (series.points || []).map(p => p.label);
-      const values = (series.points || []).map(p => p.value);
+      const firstVal = values.length ? values[0] : 0;
+      const lastVal = values.length ? values[values.length - 1] : 0;
+      const diffPct = firstVal ? (((lastVal - firstVal) / firstVal) * 100) : 0;
+      const isPositive = diffPct >= 0;
 
-      const ctx = document.getElementById("assetChart").getContext("2d");
-      if (chartObj) chartObj.destroy();
+      const mainColor = isPositive ? "#0ecb81" : "#f6465d";
+      const fillTop = isPositive ? "rgba(14, 203, 129, 0.24)" : "rgba(246, 70, 93, 0.24)";
+      const fillBottom = "rgba(11, 14, 17, 0.0)";
 
-      chartObj = new Chart(ctx, {
+      const srcText = assetObj.source ? ` · ${assetObj.source}` : "";
+      document.getElementById("chart-title").textContent =
+        `${assetObj.title || key} — ${TF_LABELS[tf] || tf}${srcText}`;
+
+      const badge = document.getElementById("chart-delta");
+      badge.textContent = values.length
+        ? `${lastVal.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${diffPct >= 0 ? "+" : ""}${diffPct.toFixed(2)}%)`
+        : "Нет данных за период";
+      badge.className = "delta-badge " + (isPositive ? "up" : "down");
+
+      const ctx = document.getElementById("marketChart").getContext("2d");
+      if (chartInstance) chartInstance.destroy();
+
+      const gradient = ctx.createLinearGradient(0, 0, 0, 320);
+      gradient.addColorStop(0, fillTop);
+      gradient.addColorStop(1, fillBottom);
+
+      chartInstance = new Chart(ctx, {
         type: "line",
         data: {
           labels,
           datasets: [{
             label: key,
             data: values,
-            borderColor: "#38bdf8",
-            backgroundColor: "rgba(56, 189, 248, 0.12)",
+            borderWidth: 2,
+            tension: 0.2,
+            pointRadius: 1.5,
+            pointHoverRadius: 5,
             fill: true,
-            tension: 0.25,
-            pointRadius: 1.5
+            backgroundColor: gradient,
+            borderColor: mainColor,
+            segment: {
+              borderColor: segCtx => {
+                const p0 = segCtx.p0.parsed.y;
+                const p1 = segCtx.p1.parsed.y;
+                return p1 >= p0 ? "#0ecb81" : "#f6465d";
+              }
+            }
           }]
         },
         options: {
           responsive: true,
+          interaction: { mode: "index", intersect: false },
           plugins: { legend: { display: false } },
           scales: {
-            x: { ticks: { color: "#94a3b8", maxTicksLimit: 8 }, grid: { color: "#1e293b" } },
-            y: { ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" } }
+            x: { ticks: { color: "#848e9c", maxTicksLimit: 8 }, grid: { color: "#1c222d" } },
+            y: { ticks: { color: "#848e9c" }, grid: { color: "#1c222d" } }
           }
         }
       });
     }
 
-    function buildButtons(containerId, group, dictObj) {
-      const box = document.getElementById(containerId);
-      box.innerHTML = "";
+    function renderButtons(containerId, group, dictObj) {
+      const wrap = document.getElementById(containerId);
+      wrap.innerHTML = "";
       Object.entries(dictObj || {}).forEach(([key, item]) => {
-        const btn = document.createElement("button");
-        btn.textContent = item.title ? item.title.split("(")[0].trim() : key;
-        btn.dataset.group = group;
-        btn.dataset.key = key;
-        btn.onclick = () => renderChart(group, key);
-        box.appendChild(btn);
+        const b = document.createElement("button");
+        b.className = "tab-btn";
+        b.textContent = item.title ? item.title.split("[")[0].trim() : key;
+        b.dataset.group = group;
+        b.dataset.key = key;
+        b.onclick = () => drawChart(group, key, currentTf);
+        wrap.appendChild(b);
       });
     }
 
-    async function initPage() {
+    async function loadSite() {
       try {
         const res = await fetch("./data.json?t=" + Date.now());
-        if (!res.ok) throw new Error("Файл data.json ещё не создан");
-        sitePayload = await res.json();
+        if (!res.ok) throw new Error("data.json отсутствует");
+        payloadData = await res.json();
 
         document.getElementById("updated-at").textContent =
-          "Последнее обновление (Берлин): " + (sitePayload.updated_at || "—");
-        document.getElementById("report-box").textContent =
-          sitePayload.report || "Отчёт пока пуст.";
+          "Обновлено (Берлин): " + (payloadData.updated_at || "—");
+        document.getElementById("report-content").textContent =
+          payloadData.report || "Текст выпуска отсутствует.";
 
-        const cryptoDict = (sitePayload.charts && sitePayload.charts.crypto) || {};
-        const marketDict = (sitePayload.charts && sitePayload.charts.markets) || {};
+        const cryptoObj = (payloadData.charts && payloadData.charts.crypto) || {};
+        const marketObj = (payloadData.charts && payloadData.charts.markets) || {};
 
-        buildButtons("crypto-buttons", "crypto", cryptoDict);
-        buildButtons("market-buttons", "markets", marketDict);
+        renderButtons("crypto-tabs", "crypto", cryptoObj);
+        renderButtons("market-tabs", "markets", marketObj);
 
-        const firstCrypto = Object.keys(cryptoDict)[0];
-        const firstMarket = Object.keys(marketDict)[0];
-        if (firstCrypto) {
-          renderChart("crypto", firstCrypto);
-        } else if (firstMarket) {
-          renderChart("markets", firstMarket);
-        }
-      } catch (err) {
-        document.getElementById("updated-at").textContent = "Ожидание первого обновления";
-        document.getElementById("report-box").textContent =
-          "Запустите workflow в GitHub Actions — скрипт сформирует data.json, после чего на сайте появятся графики по монетам, золоту, серебру и акциям.";
+        const firstCrypto = Object.keys(cryptoObj)[0];
+        const firstMarket = Object.keys(marketObj)[0];
+        if (firstCrypto) drawChart("crypto", firstCrypto, "1d");
+        else if (firstMarket) drawChart("markets", firstMarket, "1d");
+      } catch (e) {
+        document.getElementById("updated-at").textContent = "Ожидание данных";
+        document.getElementById("report-content").textContent =
+          "Запустите workflow в GitHub Actions — после создания data.json здесь появятся графики и текст отчёта.";
       }
     }
 
-    initPage();
+    loadSite();
   </script>
 </body>
 </html>
