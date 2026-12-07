@@ -179,6 +179,8 @@
         <span class="section-label" style="margin:0 4px 0 0;">Период:</span>
         <button class="tf-btn" data-tf="1h" onclick="setTimeframe('1h')">1 час</button>
         <button class="tf-btn active" data-tf="1d" onclick="setTimeframe('1d')">Сутки</button>
+        <button class="tf-btn" data-tf="7d" onclick="setTimeframe('7d')">Неделя</button>
+        <button class="tf-btn" data-tf="1m" onclick="setTimeframe('1m')">Месяц</button>
         <button class="tf-btn" data-tf="1y" onclick="setTimeframe('1y')">Год</button>
         <button class="tf-btn" data-tf="5y" onclick="setTimeframe('5y')">5 лет</button>
       </div>
@@ -206,6 +208,8 @@
     const TF_LABELS = {
       "1h": "1 час",
       "1d": "Сутки (24ч)",
+      "7d": "Неделя (7 дней)",
+      "1m": "Месяц (30 дней)",
       "1y": "1 год",
       "5y": "5 лет"
     };
