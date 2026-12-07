@@ -1,5 +1,6 @@
 import json
 import os
+import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -37,6 +38,62 @@ STOCK_RSS = [
 ]
 
 
+def _format_ts(ts_sec: float, include_time: bool = True) -> str:
+    fmt = "%d.%m %H:%M" if include_time else "%d.%m.%Y"
+    return datetime.fromtimestamp(ts_sec, tz=BERLIN_TZ).strftime(fmt)
+
+
+def _downsample(points: list, max_points: int = 80) -> list:
+    if len(points) <= max_points:
+        return points
+    step = max(1, len(points) // max_points)
+    sampled = points[::step]
+    if sampled[-1] != points[-1]:
+        sampled.append(points[-1])
+    return sampled
+
+
+def _fetch_coingecko_range(coin_id: str, days_param: str, include_time: bool) -> list:
+    resp = requests.get(
+        f"https://api.coingecko.com/api/v3/coins/{coin_id}/market_chart",
+        params={"vs_currency": "usd", "days": days_param},
+        headers={"Accept": "application/json"},
+        timeout=20,
+    )
+    resp.raise_for_status()
+    prices_raw = resp.json().get("prices", [])
+    points = [
+        {"label": _format_ts(ts_ms / 1000, include_time=include_time), "value": round(float(val), 2)}
+        for ts_ms, val in prices_raw
+    ]
+    return _downsample(points, max_points=80)
+
+
+def _fetch_yahoo_range(symbol: str, range_param: str, interval_param: str, include_time: bool) -> list:
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
+    params = {"interval": interval_param, "range": range_param}
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+    resp = requests.get(url, params=params, headers=headers, timeout=15)
+    resp.raise_for_status()
+    data = resp.json()
+
+    result = data.get("chart", {}).get("result", [])
+    if not result:
+        return []
+
+    entry = result[0]
+    timestamps = entry.get("timestamp") or []
+    closes = (entry.get("indicators", {}).get("quote") or [{}])[0].get("close") or []
+    points = []
+    for ts, close_val in zip(timestamps, closes):
+        if ts is not None and close_val is not None:
+            points.append({
+                "label": _format_ts(ts, include_time=include_time),
+                "value": round(float(close_val), 2),
+            })
+    return _downsample(points, max_points=80)
+
+
 def get_crypto_data() -> tuple[str, dict]:
     ids = ",".join(coin_id for coin_id, _ in TOP_COINS)
     url = "https://api.coingecko.com/api/v3/simple/price"
@@ -62,32 +119,33 @@ def get_crypto_data() -> tuple[str, dict]:
         else:
             lines.append(f"- {ticker}: нет данных")
 
+        timeframes = {"1h": [], "1d": [], "1y": [], "5y": []}
         try:
-            hist_resp = requests.get(
-                f"https://api.coingecko.com/api/v3/coins/{coin_id}/market_chart",
-                params={"vs_currency": "usd", "days": "7"},
-                headers={"Accept": "application/json"},
-                timeout=20,
-            )
-            hist_resp.raise_for_status()
-            prices_raw = hist_resp.json().get("prices", [])
-            points = []
-            for ts_ms, val in prices_raw[::4]:
-                dt = datetime.fromtimestamp(ts_ms / 1000, tz=BERLIN_TZ).strftime("%d.%m %H:%M")
-                points.append({"label": dt, "value": round(float(val), 2)})
-            chart_series[ticker] = {
-                "title": f"{ticker} / USD (7 дней, CoinGecko)",
-                "points": points,
-            }
+            pts_1d = _fetch_coingecko_range(coin_id, "1", include_time=True)
+            timeframes["1d"] = pts_1d
+            timeframes["1h"] = pts_1d[-15:] if len(pts_1d) > 15 else pts_1d
+            time.sleep(0.4)
+
+            timeframes["1y"] = _fetch_coingecko_range(coin_id, "365", include_time=False)
+            time.sleep(0.4)
+
+            timeframes["5y"] = _fetch_coingecko_range(coin_id, "1825", include_time=False)
+            time.sleep(0.4)
         except Exception:
-            chart_series[ticker] = {"title": f"{ticker} / USD", "points": []}
+            pass
+
+        chart_series[ticker] = {
+            "title": f"{ticker} / USD",
+            "source": "CoinGecko",
+            "timeframes": timeframes,
+        }
 
     return "\n".join(lines), chart_series
 
 
 def get_yahoo_asset(symbol: str, label: str) -> tuple[str, dict]:
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
-    params = {"interval": "1h", "range": "5d"}
+    params = {"interval": "1d", "range": "5d"}
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
     resp = requests.get(url, params=params, headers=headers, timeout=15)
     resp.raise_for_status()
@@ -95,10 +153,13 @@ def get_yahoo_asset(symbol: str, label: str) -> tuple[str, dict]:
 
     result = data.get("chart", {}).get("result", [])
     if not result:
-        return f"- {label} [{symbol}]: нет данных", {"title": f"{label} ({symbol})", "points": []}
+        return f"- {label} [{symbol}]: нет данных", {
+            "title": f"{label} [{symbol}]",
+            "source": "Yahoo Finance",
+            "timeframes": {"1h": [], "1d": [], "1y": [], "5y": []},
+        }
 
-    entry = result[0]
-    meta = entry.get("meta", {})
+    meta = result[0].get("meta", {})
     price = meta.get("regularMarketPrice")
     prev_close = meta.get("chartPreviousClose") or meta.get("previousClose")
 
@@ -111,15 +172,21 @@ def get_yahoo_asset(symbol: str, label: str) -> tuple[str, dict]:
     else:
         line = f"- {label} [{symbol}]: нет данных"
 
-    timestamps = entry.get("timestamp") or []
-    closes = (entry.get("indicators", {}).get("quote") or [{}])[0].get("close") or []
-    points = []
-    for ts, close_val in zip(timestamps, closes):
-        if ts is not None and close_val is not None:
-            dt_str = datetime.fromtimestamp(ts, tz=BERLIN_TZ).strftime("%d.%m %H:%M")
-            points.append({"label": dt_str, "value": round(float(close_val), 2)})
+    timeframes = {"1h": [], "1d": [], "1y": [], "5y": []}
+    try:
+        pts_1d = _fetch_yahoo_range(symbol, "1d", "5m", include_time=True)
+        timeframes["1d"] = pts_1d
+        timeframes["1h"] = pts_1d[-12:] if len(pts_1d) > 12 else pts_1d
+        timeframes["1y"] = _fetch_yahoo_range(symbol, "1y", "1d", include_time=False)
+        timeframes["5y"] = _fetch_yahoo_range(symbol, "5y", "1wk", include_time=False)
+    except Exception:
+        pass
 
-    return line, {"title": f"{label} [{symbol}] (5 дней, Yahoo Finance)", "points": points}
+    return line, {
+        "title": f"{label} [{symbol}]",
+        "source": "Yahoo Finance",
+        "timeframes": timeframes,
+    }
 
 
 def get_markets_and_metals() -> tuple[str, dict]:
@@ -132,7 +199,11 @@ def get_markets_and_metals() -> tuple[str, dict]:
             market_charts[symbol] = series
         except Exception:
             lines.append(f"- {label} [{symbol}]: временно недоступно")
-            market_charts[symbol] = {"title": f"{label} [{symbol}]", "points": []}
+            market_charts[symbol] = {
+                "title": f"{label} [{symbol}]",
+                "source": "Yahoo Finance",
+                "timeframes": {"1h": [], "1d": [], "1y": [], "5y": []},
+            }
     return "\n".join(lines), market_charts
 
 
@@ -273,7 +344,7 @@ def save_site_data(
 def main() -> None:
     now_berlin = datetime.now(BERLIN_TZ)
     berlin_now_str = now_berlin.strftime("%d.%m.%Y %H:%M (%Z)")
-    is_morning_7 = (now_berlin.hour == 7 and now_berlin.minute < 20)
+    is_morning_7 = (now_berlin.hour == 7 and now_berlin.minute < 25)
 
     crypto_prices, crypto_charts = get_crypto_data()
     market_prices, market_charts = get_markets_and_metals()
