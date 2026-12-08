@@ -272,53 +272,143 @@ def _fetch_cg_market_chart(cg_id, days, label_fmt, max_points=60):
         return []
 
 
-def get_crypto_data():
-    symbols = list(CMC_SYMBOLS.values())
-    cmc_data = fetch_cmc_snapshot(symbols)
+CMC_SYMBOLS = {
+    "bitcoin": "BTC",
+    "ethereum": "ETH",
+    "solana": "SOL",
+    "binancecoin": "BNB",
+    "ripple": "XRP",
+}
 
-    cg_ids = ",".join(CMC_SYMBOLS.keys())
-    cg_simple = {}
+
+def fetch_cmc_snapshot(symbols: list[str]) -> dict:
+    api_key = os.getenv("CMC_API_KEY", "").strip()
+    if not api_key:
+        return {}
     try:
-        r = requests.get(
-            "https://api.coingecko.com/api/v3/simple/price",
-            params={
-                "ids": cg_ids,
-                "vs_currencies": "usd",
-                "include_24hr_change": "true",
-                "include_market_cap": "true",
-            },
+        resp = requests.get(
+            "https://pro-api.coinmarketcap.com/v1/cryptocurrency/quotes/latest",
+            params={"symbol": ",".join(symbols), "convert": "USD"},
+            headers={"X-CMC_PRO_API_KEY": api_key, "Accept": "application/json"},
             timeout=20,
         )
-        if r.status_code == 200:
-            cg_simple = r.json()
+        if resp.status_code != 200:
+            return {}
+        raw = resp.json().get("data", {})
+        out = {}
+        for sym in symbols:
+            item = raw.get(sym)
+            if isinstance(item, list) and item:
+                item = item[0]
+            if not isinstance(item, dict):
+                continue
+            q = item.get("quote", {}).get("USD", {})
+            if q.get("price") is not None:
+                out[sym] = {
+                    "price": float(q["price"]),
+                    "change_1h": float(q.get("percent_change_1h") or 0.0),
+                    "change_24h": float(q.get("percent_change_24h") or 0.0),
+                    "change_7d": float(q.get("percent_change_7d") or 0.0),
+                    "market_cap": float(q.get("market_cap") or 0.0),
+                }
+        return out
     except Exception:
-        pass
+        return {}
 
-    summary_lines = []
-    charts_crypto = {}
+
+def _cc_history(fsym: str, mode: str, limit: int, label_fmt: str) -> list[dict]:
+    endpoint = "histohour" if mode == "hour" else "histoday"
+    try:
+        resp = requests.get(
+            f"https://min-api.cryptocompare.com/data/v2/{endpoint}",
+            params={"fsym": fsym, "tsym": "USD", "limit": limit},
+            headers={"Accept": "application/json"},
+            timeout=20,
+        )
+        if resp.status_code != 200:
+            return []
+        rows = resp.json().get("Data", {}).get("Data", [])
+        pts = []
+        for r in rows:
+            ts = r.get("time")
+            close_p = r.get("close")
+            if ts is None or close_p is None:
+                continue
+            dt = datetime.fromtimestamp(ts, tz=BERLIN_TZ)
+            pts.append({"label": dt.strftime(label_fmt), "value": round(float(close_p), 4)})
+        return pts
+    except Exception:
+        return []
+
+
+def _cg_history(cg_id: str, days: int, label_fmt: str, max_points: int = 48) -> list[dict]:
+    try:
+        resp = requests.get(
+            f"https://api.coingecko.com/api/v3/coins/{cg_id}/market_chart",
+            params={"vs_currency": "usd", "days": str(days)},
+            headers={"Accept": "application/json"},
+            timeout=25,
+        )
+        if resp.status_code != 200:
+            return []
+        prices = resp.json().get("prices", [])
+        if not prices:
+            return []
+        if len(prices) > max_points:
+            step = max(1, len(prices) // max_points)
+            prices = prices[::step]
+        pts = []
+        for ts_ms, val in prices:
+            dt = datetime.fromtimestamp(ts_ms / 1000.0, tz=BERLIN_TZ)
+            pts.append({"label": dt.strftime(label_fmt), "value": round(float(val), 4)})
+        return pts
+    except Exception:
+        return []
+
+
+def get_crypto_data() -> tuple[str, dict]:
+    symbols = list(CMC_SYMBOLS.values())
+    cmc_snap = fetch_cmc_snapshot(symbols)
+
+    cg_simple = {}
+    if len(cmc_snap) < len(symbols):
+        try:
+            r = requests.get(
+                "https://api.coingecko.com/api/v3/simple/price",
+                params={
+                    "ids": ",".join(CMC_SYMBOLS.keys()),
+                    "vs_currencies": "usd",
+                    "include_24hr_change": "true",
+                    "include_market_cap": "true",
+                },
+                timeout=20,
+            )
+            if r.status_code == 200:
+                cg_simple = r.json()
+        except Exception:
+            pass
+
+    lines = []
+    chart_series = {}
 
     for cg_id, sym in CMC_SYMBOLS.items():
-        snap = cmc_data.get(sym)
-        if snap:
-            price = snap["price"]
-            ch24 = snap["change_24h"]
-            src_name = "CoinMarketCap"
+        if sym in cmc_snap:
+            price = cmc_snap[sym]["price"]
+            ch24 = cmc_snap[sym]["change_24h"]
+            src_label = "CoinMarketCap"
         else:
             info = cg_simple.get(cg_id, {})
             price = float(info.get("usd") or 0.0)
             ch24 = float(info.get("usd_24h_change") or 0.0)
-            src_name = "CoinGecko"
+            src_label = "CoinGecko"
 
-        summary_lines.append(
-            f"- {sym}: ${price:,.2f} ({ch24:+.2f}% за 24ч) [источник: {src_name}]"
-        )
+        lines.append(f"- {sym}: ${price:,.2f} ({ch24:+.2f}% за 24ч) [{src_label}]")
 
-        # Основные таймфреймы через CryptoCompare
-        h_24 = _fetch_cc_series(sym, "hour", 24, "%H:%M")
-        h_7d = _fetch_cc_series(sym, "hour", 168, "%d.%m %H:%M")
-        d_1m = _fetch_cc_series(sym, "day", 30, "%d.%m")
-        d_1y = _fetch_cc_series(sym, "day", 365, "%d.%m.%Y")
-        d_5y = _fetch_cc_series(sym, "day", 1825, "%m.%Y")
+        h_24 = _cc_history(sym, "hour", 24, "%H:%M")
+        h_7d = _cc_history(sym, "hour", 168, "%d.%m %H:%M")
+        d_1m = _cc_history(sym, "day", 30, "%d.%m")
+        d_1y = _cc_history(sym, "day", 365, "%d.%m.%Y")
+        d_5y = _cc_history(sym, "day", 1825, "%m.%Y")
 
         tf_1h = h_24[-12:] if len(h_24) >= 12 else h_24
         tf_1d = h_24
@@ -327,24 +417,23 @@ def get_crypto_data():
         tf_1y = d_1y[::7] if d_1y else []
         tf_5y = d_5y[::30] if d_5y else []
 
-        chart_src = f"{src_name} + CryptoCompare"
+        chart_src = f"{src_label} + CryptoCompare"
 
-        # Если CryptoCompare не отдал данные — пробуем CoinGecko с паузой
         if not tf_1d and not tf_1m:
-            time.sleep(2.0)
-            tf_1d = _fetch_cg_market_chart(cg_id, 1, "%H:%M", 48)
+            time.sleep(2.5)
+            tf_1d = _cg_history(cg_id, 1, "%H:%M", 36)
             tf_1h = tf_1d[-12:] if len(tf_1d) >= 12 else tf_1d
-            time.sleep(2.0)
-            tf_7d = _fetch_cg_market_chart(cg_id, 7, "%d.%m %H:%M", 48)
-            time.sleep(2.0)
-            tf_1m = _fetch_cg_market_chart(cg_id, 30, "%d.%m", 30)
-            time.sleep(2.0)
-            tf_1y = _fetch_cg_market_chart(cg_id, 365, "%d.%m.%Y", 52)
-            time.sleep(2.0)
-            tf_5y = _fetch_cg_market_chart(cg_id, 1825, "%m.%Y", 60)
-            chart_src = f"{src_name} + CoinGecko"
+            time.sleep(2.5)
+            tf_7d = _cg_history(cg_id, 7, "%d.%m %H:%M", 36)
+            time.sleep(2.5)
+            tf_1m = _cg_history(cg_id, 30, "%d.%m", 30)
+            time.sleep(2.5)
+            tf_1y = _cg_history(cg_id, 365, "%d.%m.%Y", 48)
+            time.sleep(2.5)
+            tf_5y = _cg_history(cg_id, 1825, "%m.%Y", 48)
+            chart_src = f"{src_label} + CoinGecko"
 
-        charts_crypto[sym] = {
+        chart_series[sym] = {
             "title": f"{sym} / USD",
             "source": chart_src,
             "timeframes": {
@@ -358,8 +447,7 @@ def get_crypto_data():
         }
         time.sleep(0.5)
 
-    return "\n".join(summary_lines), charts_crypto
-
+    return "\n".join(lines), chart_series
 def get_yahoo_asset(symbol: str, label: str) -> tuple[str, dict]:
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
     params = {"interval": "1d", "range": "5d"}
