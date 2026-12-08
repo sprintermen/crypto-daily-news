@@ -94,60 +94,143 @@ def _fetch_yahoo_range(symbol: str, range_param: str, interval_param: str, inclu
     return _downsample(points, max_points=max_pts)
 
 
-def get_crypto_data() -> tuple[str, dict]:
-    ids = ",".join(coin_id for coin_id, _ in TOP_COINS)
-    url = "https://api.coingecko.com/api/v3/simple/price"
-    params = {
-        "ids": ids,
-        "vs_currencies": "usd",
-        "include_24hr_change": "true",
-    }
-    resp = requests.get(url, params=params, headers={"Accept": "application/json"}, timeout=20)
-    resp.raise_for_status()
-    data = resp.json()
+CMC_SYMBOLS = {
+    "bitcoin": "BTC",
+    "ethereum": "ETH",
+    "solana": "SOL",
+    "binancecoin": "BNB",
+    "ripple": "XRP",
+}
 
-    lines = []
-    chart_series = {}
-
-    for coin_id, ticker in TOP_COINS:
-        item = data.get(coin_id, {})
-        price = item.get("usd")
-        change_24h = item.get("usd_24h_change")
-        if price is not None:
-            chg_str = f"{change_24h:+.2f}%" if isinstance(change_24h, (int, float)) else "н/д"
-            lines.append(f"- {ticker}: ${price:,.2f} (24ч: {chg_str})")
+def fetch_cmc_snapshot(symbols):
+    """Срез актуальных цен и изменений с CoinMarketCap (Basic API или Keyless)."""
+    api_key = os.getenv("CMC_API_KEY", "").strip()
+    symbol_str = ",".join(symbols)
+    try:
+        if api_key:
+            url = "https://pro-api.coinmarketcap.com/v1/cryptocurrency/quotes/latest"
+            headers = {"X-CMC_PRO_API_KEY": api_key, "Accept": "application/json"}
         else:
-            lines.append(f"- {ticker}: нет данных")
+            url = "https://pro-api.coinmarketcap.com/public-api/v1/cryptocurrency/quotes/latest"
+            headers = {"Accept": "application/json"}
 
-        timeframes = {"1h": [], "1d": [], "7d": [], "1m": [], "1y": [], "5y": []}
-        try:
-            pts_1d = _fetch_coingecko_range(coin_id, "1", include_time=True, max_pts=80)
-            timeframes["1d"] = pts_1d
-            timeframes["1h"] = pts_1d[-15:] if len(pts_1d) > 15 else pts_1d
-            time.sleep(0.4)
+        resp = requests.get(
+            url,
+            params={"symbol": symbol_str, "convert": "USD"},
+            headers=headers,
+            timeout=20,
+        )
+        if resp.status_code != 200:
+            return {}
+        raw = resp.json().get("data", {})
+        result = {}
+        for sym in symbols:
+            item = raw.get(sym)
+            if isinstance(item, list) and item:
+                item = item[0]
+            if not isinstance(item, dict):
+                continue
+            quote = item.get("quote", {}).get("USD", {})
+            if quote.get("price") is not None:
+                result[sym] = {
+                    "price": float(quote["price"]),
+                    "change_1h": float(quote.get("percent_change_1h") or 0.0),
+                    "change_24h": float(quote.get("percent_change_24h") or 0.0),
+                    "change_7d": float(quote.get("percent_change_7d") or 0.0),
+                    "market_cap": float(quote.get("market_cap") or 0.0),
+                }
+        return result
+    except Exception:
+        return {}
 
-            timeframes["7d"] = _fetch_coingecko_range(coin_id, "7", include_time=True, max_pts=80)
-            time.sleep(0.4)
 
-            # Забираем 365 дней без сильного сжатия, чтобы точно вырезать 30 дней и 1 год
-            pts_365_full = _fetch_coingecko_range(coin_id, "365", include_time=False, max_pts=365)
-            timeframes["1m"] = pts_365_full[-30:] if len(pts_365_full) > 30 else pts_365_full
-            timeframes["1y"] = _downsample(pts_365_full, max_points=80)
-            time.sleep(0.4)
+def _fetch_binance_klines(symbol, interval, limit, label_fmt):
+    """Резервный источник графиков для монет, если CoinGecko отдал 429."""
+    pair = f"{symbol}USDT"
+    try:
+        resp = requests.get(
+            "https://api.binance.com/api/v3/klines",
+            params={"symbol": pair, "interval": interval, "limit": limit},
+            timeout=20,
+        )
+        if resp.status_code != 200:
+            return []
+        rows = resp.json()
+        points = []
+        for row in rows:
+            ts_sec = row[0] / 1000.0
+            close_price = float(row[4])
+            dt = datetime.fromtimestamp(ts_sec, tz=BERLIN_TZ)
+            points.append({"label": dt.strftime(label_fmt), "value": round(close_price, 4)})
+        return points
+    except Exception:
+        return []
 
-            timeframes["5y"] = _fetch_coingecko_range(coin_id, "1825", include_time=False, max_pts=80)
-            time.sleep(0.4)
-        except Exception:
-            pass
 
-        chart_series[ticker] = {
-            "title": f"{ticker} / USD",
-            "source": "CoinGecko",
-            "timeframes": timeframes,
+def get_crypto_data():
+    symbols = list(CMC_SYMBOLS.values())
+    cmc_data = fetch_cmc_snapshot(symbols)
+
+    cg_ids = ",".join(CMC_SYMBOLS.keys())
+    cg_simple = {}
+    try:
+        r = requests.get(
+            "https://api.coingecko.com/api/v3/simple/price",
+            params={
+                "ids": cg_ids,
+                "vs_currencies": "usd",
+                "include_24hr_change": "true",
+                "include_market_cap": "true",
+            },
+            timeout=20,
+        )
+        if r.status_code == 200:
+            cg_simple = r.json()
+    except Exception:
+        pass
+
+    summary_lines = []
+    charts_crypto = {}
+
+    for cg_id, sym in CMC_SYMBOLS.items():
+        snap = cmc_data.get(sym)
+        if snap:
+            price = snap["price"]
+            ch24 = snap["change_24h"]
+            src_name = "CoinMarketCap"
+        else:
+            info = cg_simple.get(cg_id, {})
+            price = float(info.get("usd") or 0.0)
+            ch24 = float(info.get("usd_24h_change") or 0.0)
+            src_name = "CoinGecko"
+
+        summary_lines.append(
+            f"- {sym}: ${price:,.2f} ({ch24:+.2f}% за 24ч) [источник: {src_name}]"
+        )
+
+        # Собираем все 6 таймфреймов с fallback на Binance, чтобы графики работали у всех монет
+        tf_1h = _fetch_binance_klines(sym, "5m", 13, "%H:%M")
+        tf_1d = _fetch_binance_klines(sym, "1h", 24, "%H:%M")
+        tf_7d = _fetch_binance_klines(sym, "4h", 42, "%d.%m %H:%M")
+        tf_1m = _fetch_binance_klines(sym, "1d", 30, "%d.%m")
+        tf_1y = _fetch_binance_klines(sym, "1w", 52, "%m.%Y")
+        tf_5y = _fetch_binance_klines(sym, "1M", 60, "%m.%Y")
+
+        charts_crypto[sym] = {
+            "title": f"{sym} / USD",
+            "source": f"{src_name} + Spot",
+            "timeframes": {
+                "1h": tf_1h,
+                "1d": tf_1d,
+                "7d": tf_7d,
+                "1m": tf_1m,
+                "1y": tf_1y,
+                "5y": tf_5y,
+            },
         }
+        time.sleep(0.3)
 
-    return "\n".join(lines), chart_series
-
+    return "\n".join(summary_lines), charts_crypto
 
 def get_yahoo_asset(symbol: str, label: str) -> tuple[str, dict]:
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
