@@ -167,6 +167,111 @@ def _fetch_binance_klines(symbol, interval, limit, label_fmt):
         return []
 
 
+CMC_SYMBOLS = {
+    "bitcoin": "BTC",
+    "ethereum": "ETH",
+    "solana": "SOL",
+    "binancecoin": "BNB",
+    "ripple": "XRP",
+}
+
+
+def fetch_cmc_snapshot(symbols):
+    """Срез актуальных цен и изменений с CoinMarketCap (Basic API или Keyless)."""
+    api_key = os.getenv("CMC_API_KEY", "").strip()
+    symbol_str = ",".join(symbols)
+    try:
+        if api_key:
+            url = "https://pro-api.coinmarketcap.com/v1/cryptocurrency/quotes/latest"
+            headers = {"X-CMC_PRO_API_KEY": api_key, "Accept": "application/json"}
+        else:
+            url = "https://pro-api.coinmarketcap.com/public-api/v1/cryptocurrency/quotes/latest"
+            headers = {"Accept": "application/json"}
+
+        resp = requests.get(
+            url,
+            params={"symbol": symbol_str, "convert": "USD"},
+            headers=headers,
+            timeout=20,
+        )
+        if resp.status_code != 200:
+            return {}
+        raw = resp.json().get("data", {})
+        result = {}
+        for sym in symbols:
+            item = raw.get(sym)
+            if isinstance(item, list) and item:
+                item = item[0]
+            if not isinstance(item, dict):
+                continue
+            quote = item.get("quote", {}).get("USD", {})
+            if quote.get("price") is not None:
+                result[sym] = {
+                    "price": float(quote["price"]),
+                    "change_1h": float(quote.get("percent_change_1h") or 0.0),
+                    "change_24h": float(quote.get("percent_change_24h") or 0.0),
+                    "change_7d": float(quote.get("percent_change_7d") or 0.0),
+                    "market_cap": float(quote.get("market_cap") or 0.0),
+                }
+        return result
+    except Exception:
+        return {}
+
+
+def _fetch_cc_series(fsym, mode, limit, label_fmt):
+    """Загружает исторические точки с CryptoCompare (mode: 'hour' или 'day')."""
+    endpoint = "histohour" if mode == "hour" else "histoday"
+    url = f"https://min-api.cryptocompare.com/data/v2/{endpoint}"
+    try:
+        resp = requests.get(
+            url,
+            params={"fsym": fsym, "tsym": "USD", "limit": limit},
+            headers={"Accept": "application/json"},
+            timeout=20,
+        )
+        if resp.status_code != 200:
+            return []
+        payload = resp.json()
+        rows = payload.get("Data", {}).get("Data", [])
+        points = []
+        for row in rows:
+            ts_sec = row.get("time")
+            close_price = row.get("close")
+            if ts_sec is None or close_price is None:
+                continue
+            dt = datetime.fromtimestamp(ts_sec, tz=BERLIN_TZ)
+            points.append({"label": dt.strftime(label_fmt), "value": round(float(close_price), 4)})
+        return points
+    except Exception:
+        return []
+
+
+def _fetch_cg_market_chart(cg_id, days, label_fmt, max_points=60):
+    """Резервный источник графиков через CoinGecko /market_chart."""
+    try:
+        resp = requests.get(
+            f"https://api.coingecko.com/api/v3/coins/{cg_id}/market_chart",
+            params={"vs_currency": "usd", "days": str(days)},
+            headers={"Accept": "application/json"},
+            timeout=25,
+        )
+        if resp.status_code != 200:
+            return []
+        prices = resp.json().get("prices", [])
+        if not prices:
+            return []
+        if len(prices) > max_points:
+            step = max(1, len(prices) // max_points)
+            prices = prices[::step]
+        points = []
+        for ts_ms, val in prices:
+            dt = datetime.fromtimestamp(ts_ms / 1000.0, tz=BERLIN_TZ)
+            points.append({"label": dt.strftime(label_fmt), "value": round(float(val), 4)})
+        return points
+    except Exception:
+        return []
+
+
 def get_crypto_data():
     symbols = list(CMC_SYMBOLS.values())
     cmc_data = fetch_cmc_snapshot(symbols)
@@ -208,17 +313,40 @@ def get_crypto_data():
             f"- {sym}: ${price:,.2f} ({ch24:+.2f}% за 24ч) [источник: {src_name}]"
         )
 
-        # Собираем все 6 таймфреймов с fallback на Binance, чтобы графики работали у всех монет
-        tf_1h = _fetch_binance_klines(sym, "5m", 13, "%H:%M")
-        tf_1d = _fetch_binance_klines(sym, "1h", 24, "%H:%M")
-        tf_7d = _fetch_binance_klines(sym, "4h", 42, "%d.%m %H:%M")
-        tf_1m = _fetch_binance_klines(sym, "1d", 30, "%d.%m")
-        tf_1y = _fetch_binance_klines(sym, "1w", 52, "%m.%Y")
-        tf_5y = _fetch_binance_klines(sym, "1M", 60, "%m.%Y")
+        # Основные таймфреймы через CryptoCompare
+        h_24 = _fetch_cc_series(sym, "hour", 24, "%H:%M")
+        h_7d = _fetch_cc_series(sym, "hour", 168, "%d.%m %H:%M")
+        d_1m = _fetch_cc_series(sym, "day", 30, "%d.%m")
+        d_1y = _fetch_cc_series(sym, "day", 365, "%d.%m.%Y")
+        d_5y = _fetch_cc_series(sym, "day", 1825, "%m.%Y")
+
+        tf_1h = h_24[-12:] if len(h_24) >= 12 else h_24
+        tf_1d = h_24
+        tf_7d = h_7d[::3] if h_7d else []
+        tf_1m = d_1m
+        tf_1y = d_1y[::7] if d_1y else []
+        tf_5y = d_5y[::30] if d_5y else []
+
+        chart_src = f"{src_name} + CryptoCompare"
+
+        # Если CryptoCompare не отдал данные — пробуем CoinGecko с паузой
+        if not tf_1d and not tf_1m:
+            time.sleep(2.0)
+            tf_1d = _fetch_cg_market_chart(cg_id, 1, "%H:%M", 48)
+            tf_1h = tf_1d[-12:] if len(tf_1d) >= 12 else tf_1d
+            time.sleep(2.0)
+            tf_7d = _fetch_cg_market_chart(cg_id, 7, "%d.%m %H:%M", 48)
+            time.sleep(2.0)
+            tf_1m = _fetch_cg_market_chart(cg_id, 30, "%d.%m", 30)
+            time.sleep(2.0)
+            tf_1y = _fetch_cg_market_chart(cg_id, 365, "%d.%m.%Y", 52)
+            time.sleep(2.0)
+            tf_5y = _fetch_cg_market_chart(cg_id, 1825, "%m.%Y", 60)
+            chart_src = f"{src_name} + CoinGecko"
 
         charts_crypto[sym] = {
             "title": f"{sym} / USD",
-            "source": f"{src_name} + Spot",
+            "source": chart_src,
             "timeframes": {
                 "1h": tf_1h,
                 "1d": tf_1d,
@@ -228,7 +356,7 @@ def get_crypto_data():
                 "5y": tf_5y,
             },
         }
-        time.sleep(0.3)
+        time.sleep(0.5)
 
     return "\n".join(summary_lines), charts_crypto
 
