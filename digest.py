@@ -285,7 +285,7 @@ def ask_gemini(
 БЛОК 5. ВЫВОДЫ АНАЛИТИКА ПО НАПРАВЛЕНИЯМ
 """.strip()
 
-    models = ["gemini-3.5-flash-lite"]
+    models = ["gemini-3.5-flash-lite"."gemini-4-hydrogen"]
     payload = {"contents": [{"parts": [{"text": prompt}]}]}
 
     last_error = None
