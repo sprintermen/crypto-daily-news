@@ -2,8 +2,8 @@ name: Crypto Morning & Periodic Digest
 
 on:
   schedule:
-    - cron: "0 6 * * *"
-    - cron: "30 21 * * *"
+    - cron: "13 6 * * *"
+    - cron: "43 21 * * *"
   workflow_dispatch:
 
 permissions:
