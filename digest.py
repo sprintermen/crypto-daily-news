@@ -1,5 +1,7 @@
+import html
 import json
 import os
+import re
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -29,6 +31,7 @@ MARKET_ASSETS = [
 
 CRYPTO_RSS = [
     ("Cointelegraph", "https://cointelegraph.com/rss"),
+    ("Cointelegraph RU", "https://cointelegraph-ru.com/rss"),
     ("CoinDesk", "https://www.coindesk.com/arc/outboundfeeds/rss/"),
 ]
 
@@ -36,6 +39,20 @@ STOCK_RSS = [
     ("CNBC Markets", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258"),
     ("MarketWatch", "https://feeds.content.dowjones.io/public/rss/mw_topstories"),
 ]
+
+CMC_SYMBOLS = {
+    "bitcoin": "BTC",
+    "ethereum": "ETH",
+    "solana": "SOL",
+    "binancecoin": "BNB",
+    "ripple": "XRP",
+}
+
+
+def _strip_html(text: str) -> str:
+    clean = re.sub(r"<[^>]+>", " ", text or "")
+    clean = html.unescape(clean)
+    return re.sub(r"\s+", " ", clean).strip()
 
 
 def _format_ts(ts_sec: float, include_time: bool = True) -> str:
@@ -92,193 +109,6 @@ def _fetch_yahoo_range(symbol: str, range_param: str, interval_param: str, inclu
                 "value": round(float(close_val), 2),
             })
     return _downsample(points, max_points=max_pts)
-
-
-CMC_SYMBOLS = {
-    "bitcoin": "BTC",
-    "ethereum": "ETH",
-    "solana": "SOL",
-    "binancecoin": "BNB",
-    "ripple": "XRP",
-}
-
-def fetch_cmc_snapshot(symbols):
-    """Срез актуальных цен и изменений с CoinMarketCap (Basic API или Keyless)."""
-    api_key = os.getenv("CMC_API_KEY", "").strip()
-    symbol_str = ",".join(symbols)
-    try:
-        if api_key:
-            url = "https://pro-api.coinmarketcap.com/v1/cryptocurrency/quotes/latest"
-            headers = {"X-CMC_PRO_API_KEY": api_key, "Accept": "application/json"}
-        else:
-            url = "https://pro-api.coinmarketcap.com/public-api/v1/cryptocurrency/quotes/latest"
-            headers = {"Accept": "application/json"}
-
-        resp = requests.get(
-            url,
-            params={"symbol": symbol_str, "convert": "USD"},
-            headers=headers,
-            timeout=20,
-        )
-        if resp.status_code != 200:
-            return {}
-        raw = resp.json().get("data", {})
-        result = {}
-        for sym in symbols:
-            item = raw.get(sym)
-            if isinstance(item, list) and item:
-                item = item[0]
-            if not isinstance(item, dict):
-                continue
-            quote = item.get("quote", {}).get("USD", {})
-            if quote.get("price") is not None:
-                result[sym] = {
-                    "price": float(quote["price"]),
-                    "change_1h": float(quote.get("percent_change_1h") or 0.0),
-                    "change_24h": float(quote.get("percent_change_24h") or 0.0),
-                    "change_7d": float(quote.get("percent_change_7d") or 0.0),
-                    "market_cap": float(quote.get("market_cap") or 0.0),
-                }
-        return result
-    except Exception:
-        return {}
-
-
-def _fetch_binance_klines(symbol, interval, limit, label_fmt):
-    """Резервный источник графиков для монет, если CoinGecko отдал 429."""
-    pair = f"{symbol}USDT"
-    try:
-        resp = requests.get(
-            "https://api.binance.com/api/v3/klines",
-            params={"symbol": pair, "interval": interval, "limit": limit},
-            timeout=20,
-        )
-        if resp.status_code != 200:
-            return []
-        rows = resp.json()
-        points = []
-        for row in rows:
-            ts_sec = row[0] / 1000.0
-            close_price = float(row[4])
-            dt = datetime.fromtimestamp(ts_sec, tz=BERLIN_TZ)
-            points.append({"label": dt.strftime(label_fmt), "value": round(close_price, 4)})
-        return points
-    except Exception:
-        return []
-
-
-CMC_SYMBOLS = {
-    "bitcoin": "BTC",
-    "ethereum": "ETH",
-    "solana": "SOL",
-    "binancecoin": "BNB",
-    "ripple": "XRP",
-}
-
-
-def fetch_cmc_snapshot(symbols):
-    """Срез актуальных цен и изменений с CoinMarketCap (Basic API или Keyless)."""
-    api_key = os.getenv("CMC_API_KEY", "").strip()
-    symbol_str = ",".join(symbols)
-    try:
-        if api_key:
-            url = "https://pro-api.coinmarketcap.com/v1/cryptocurrency/quotes/latest"
-            headers = {"X-CMC_PRO_API_KEY": api_key, "Accept": "application/json"}
-        else:
-            url = "https://pro-api.coinmarketcap.com/public-api/v1/cryptocurrency/quotes/latest"
-            headers = {"Accept": "application/json"}
-
-        resp = requests.get(
-            url,
-            params={"symbol": symbol_str, "convert": "USD"},
-            headers=headers,
-            timeout=20,
-        )
-        if resp.status_code != 200:
-            return {}
-        raw = resp.json().get("data", {})
-        result = {}
-        for sym in symbols:
-            item = raw.get(sym)
-            if isinstance(item, list) and item:
-                item = item[0]
-            if not isinstance(item, dict):
-                continue
-            quote = item.get("quote", {}).get("USD", {})
-            if quote.get("price") is not None:
-                result[sym] = {
-                    "price": float(quote["price"]),
-                    "change_1h": float(quote.get("percent_change_1h") or 0.0),
-                    "change_24h": float(quote.get("percent_change_24h") or 0.0),
-                    "change_7d": float(quote.get("percent_change_7d") or 0.0),
-                    "market_cap": float(quote.get("market_cap") or 0.0),
-                }
-        return result
-    except Exception:
-        return {}
-
-
-def _fetch_cc_series(fsym, mode, limit, label_fmt):
-    """Загружает исторические точки с CryptoCompare (mode: 'hour' или 'day')."""
-    endpoint = "histohour" if mode == "hour" else "histoday"
-    url = f"https://min-api.cryptocompare.com/data/v2/{endpoint}"
-    try:
-        resp = requests.get(
-            url,
-            params={"fsym": fsym, "tsym": "USD", "limit": limit},
-            headers={"Accept": "application/json"},
-            timeout=20,
-        )
-        if resp.status_code != 200:
-            return []
-        payload = resp.json()
-        rows = payload.get("Data", {}).get("Data", [])
-        points = []
-        for row in rows:
-            ts_sec = row.get("time")
-            close_price = row.get("close")
-            if ts_sec is None or close_price is None:
-                continue
-            dt = datetime.fromtimestamp(ts_sec, tz=BERLIN_TZ)
-            points.append({"label": dt.strftime(label_fmt), "value": round(float(close_price), 4)})
-        return points
-    except Exception:
-        return []
-
-
-def _fetch_cg_market_chart(cg_id, days, label_fmt, max_points=60):
-    """Резервный источник графиков через CoinGecko /market_chart."""
-    try:
-        resp = requests.get(
-            f"https://api.coingecko.com/api/v3/coins/{cg_id}/market_chart",
-            params={"vs_currency": "usd", "days": str(days)},
-            headers={"Accept": "application/json"},
-            timeout=25,
-        )
-        if resp.status_code != 200:
-            return []
-        prices = resp.json().get("prices", [])
-        if not prices:
-            return []
-        if len(prices) > max_points:
-            step = max(1, len(prices) // max_points)
-            prices = prices[::step]
-        points = []
-        for ts_ms, val in prices:
-            dt = datetime.fromtimestamp(ts_ms / 1000.0, tz=BERLIN_TZ)
-            points.append({"label": dt.strftime(label_fmt), "value": round(float(val), 4)})
-        return points
-    except Exception:
-        return []
-
-
-CMC_SYMBOLS = {
-    "bitcoin": "BTC",
-    "ethereum": "ETH",
-    "solana": "SOL",
-    "binancecoin": "BNB",
-    "ripple": "XRP",
-}
 
 
 def fetch_cmc_snapshot(symbols: list[str]) -> dict:
@@ -448,6 +278,8 @@ def get_crypto_data() -> tuple[str, dict]:
         time.sleep(0.5)
 
     return "\n".join(lines), chart_series
+
+
 def get_yahoo_asset(symbol: str, label: str) -> tuple[str, dict]:
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
     params = {"interval": "1d", "range": "5d"}
@@ -518,23 +350,55 @@ def get_markets_and_metals() -> tuple[str, dict]:
     return "\n".join(lines), market_charts
 
 
+def _parse_feed_items(root: ET.Element, source_name: str, limit: int) -> list[str]:
+    out = []
+    items = root.findall(".//item")[:limit]
+    for item in items:
+        title = _strip_html(item.findtext("title") or "")
+        pub_date = _strip_html(item.findtext("pubDate") or "")
+        if title:
+            out.append(f"[{source_name}] {title} ({pub_date or 'свежее'})")
+
+    if not out:
+        ns = {"atom": "http://www.w3.org/2005/Atom"}
+        for entry in root.findall(".//atom:entry", ns)[:limit]:
+            title = _strip_html(entry.findtext("atom:title", namespaces=ns) or "")
+            updated = _strip_html(entry.findtext("atom:updated", namespaces=ns) or "")
+            if title:
+                out.append(f"[{source_name}] {title} ({updated or 'свежее'})")
+    return out
+
+
 def fetch_rss_list(feeds: list, limit_per_feed: int = 4) -> str:
     collected = []
-    headers = {"User-Agent": "Mozilla/5.0 CryptoMarketDigestBot/1.0"}
+    headers = {
+        "User-Agent": "Mozilla/5.0 (compatible; CryptoMarketDigestBot/1.0)",
+        "Accept": "application/rss+xml, application/xml, text/xml, */*",
+    }
 
     for source_name, feed_url in feeds:
-        try:
-            r = requests.get(feed_url, headers=headers, timeout=15)
-            r.raise_for_status()
-            root = ET.fromstring(r.content)
-            items = root.findall(".//item")[:limit_per_feed]
-            for item in items:
-                title = (item.findtext("title") or "").strip()
-                pub_date = (item.findtext("pubDate") or "").strip()
-                if title:
-                    collected.append(f"[{source_name}] {title} ({pub_date or 'свежее'})")
-        except Exception as exc:
-            collected.append(f"[{source_name}] Ошибка ленты: {exc}")
+        urls_to_try = [feed_url]
+        if source_name == "Cointelegraph RU":
+            urls_to_try.append("https://cointelegraph-ru.com/feed/")
+
+        loaded = False
+        last_exc = None
+        for url in urls_to_try:
+            try:
+                r = requests.get(url, headers=headers, timeout=15)
+                r.raise_for_status()
+                root = ET.fromstring(r.content)
+                items = _parse_feed_items(root, source_name, limit_per_feed)
+                if items:
+                    collected.extend(items)
+                    loaded = True
+                    break
+                last_exc = RuntimeError("Лента пуста или не XML")
+            except Exception as exc:
+                last_exc = exc
+
+        if not loaded:
+            collected.append(f"[{source_name}] Ошибка ленты: {last_exc}")
 
     return "\n".join(collected) if collected else "Свежих заголовков не получено."
 
@@ -584,28 +448,40 @@ def ask_gemini(
 БЛОК 5. ВЫВОДЫ АНАЛИТИКА ПО НАПРАВЛЕНИЯМ
 """.strip()
 
-    models = ["gemini-3.5-flash-lite","gemini-4-hydrogen"]
+    models = ["gemini-3.5-flash-lite", "gemini-4-hydrogen"]
     payload = {"contents": [{"parts": [{"text": prompt}]}]}
 
     last_error = None
     for model in models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-        resp = requests.post(
-            url,
-            params={"key": api_key},
-            json=payload,
-            headers={"Content-Type": "application/json"},
-            timeout=50,
-        )
-        if resp.status_code == 200:
-            body = resp.json()
-            candidates = body.get("candidates", [])
-            if candidates:
-                parts = candidates[0].get("content", {}).get("parts", [])
-                text = "".join(p.get("text", "") for p in parts).strip()
-                if text:
-                    return text
-        last_error = f"Модель {model}: HTTP {resp.status_code} — {resp.text[:300]}"
+        for attempt in range(3):
+            try:
+                resp = requests.post(
+                    url,
+                    params={"key": api_key},
+                    json=payload,
+                    headers={"Content-Type": "application/json"},
+                    timeout=50,
+                )
+                if resp.status_code == 200:
+                    body = resp.json()
+                    candidates = body.get("candidates", [])
+                    if candidates:
+                        parts = candidates[0].get("content", {}).get("parts", [])
+                        text = "".join(p.get("text", "") for p in parts).strip()
+                        if text:
+                            return text
+                last_error = f"Модель {model}: HTTP {resp.status_code} — {resp.text[:300]}"
+                if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                    time.sleep(5 * (2 ** attempt))
+                    continue
+                break
+            except Exception as exc:
+                last_error = f"Модель {model}: {exc}"
+                if attempt < 2:
+                    time.sleep(5 * (2 ** attempt))
+                    continue
+                break
 
     raise RuntimeError(f"Не удалось получить ответ от Gemini API. {last_error}")
 
